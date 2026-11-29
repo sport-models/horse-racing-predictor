@@ -102,6 +102,48 @@ def save_batch(client, selected, predicted, finished, prior, today):
     return len(records)
 
 
+
+# v045_history_restore_v1
+def _render_history(client, today):
+    """Lazy, date-bounded read-only registry viewer; never part of save workflow."""
+    st.divider()
+    st.subheader('Previously recorded abandoned races (read-only)')
+    if not st.toggle('Show previously recorded abandoned races',
+                     value=False, key='v045bulk_history_show'):
+        return
+    default_start = today - timedelta(days=WINDOW_DAYS)
+    dates = st.date_input(
+        'Recorded race date range', value=(default_start, today),
+        max_value=today, key='v045bulk_history_dates')
+    if not isinstance(dates, (tuple, list)) or len(dates) != 2:
+        st.info('Choose both a start and end date.')
+        return
+    start, end = dates
+    if start > end:
+        st.warning('The start date must not be after the end date.')
+        return
+    try:
+        # Only read these columns and dates, never all historical predictions/results.
+        rows = _fetch(client, 'abandoned_races',
+                      'race_date,track,race_number,outcome,reviewed_by,verified_at,created_at',
+                      start.isoformat(), end.isoformat())
+    except Exception as exc:
+        st.error('Could not retrieve recorded abandoned races: ' + str(exc))
+        return
+    tracks = sorted({str(r['track']) for r in rows})
+    track = st.selectbox('Previously recorded: track', ['All tracks'] + tracks,
+                         key='v045bulk_history_track')
+    if track != 'All tracks':
+        rows = [r for r in rows if str(r['track']) == track]
+    rows.sort(key=lambda r: (str(r['race_date']), str(r['track']), int(r['race_number'])),
+              reverse=True)
+    st.metric('Previously recorded abandoned races in selection', len(rows))
+    if rows:
+        import pandas as pd
+        st.dataframe(pd.DataFrame(rows), hide_index=True, use_container_width=True)
+    else:
+        st.info('No previously recorded abandoned races in the selected range.')
+
 def render(db_rows, db):
     st.subheader('🚫 v0.4.5 — Record Officially Abandoned Races (Bulk)')
     flash = st.session_state.pop('v045bulk_flash',None)
@@ -120,6 +162,7 @@ def render(db_rows, db):
     st.metric('Races eligible for review (last 30 days)',len(eligible))
     if not eligible:
         st.info('No eligible locked races without results or abandonment records.')
+        _render_history(client, today)
         return
     days = sorted({r[0] for r in eligible},reverse=True)
     day = st.selectbox('Meeting date',days,key='v045bulk_day')
@@ -150,3 +193,4 @@ def render(db_rows, db):
         st.session_state['v045bulk_flash']=(f'{count} abandoned race(s) recorded. '
                                             'No bet settlements or predictions changed.')
         st.rerun()
+    _render_history(client, today)
