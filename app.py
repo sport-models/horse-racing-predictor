@@ -1,38 +1,12 @@
 import v045_abandoned
 import v045_abandoned_bulk
 import v061u_analysis_ui
-import v061t_missing_data_ui
-import v061s_feature_audit_ui
-import v061r_class_validation
-import v061q_stayer_validation
-import v061p_race_type_lab
-import v061o_weight_lab
-import v062a_relative_calibration
-import v061n_relative_lab
-import v061m_capture
-import v061l_confidence
-import v061i_analysis
-import v061j_integrity
-import v061k_integrity
-import v061k_stage2
-import v061h_readiness
-import v061h_strategy
-import v057g_each_way_benchmark
 # v0.5.8 PROMO & FIELD SIZE INSTALLED
-import v061b_historical
 import v061_prospective
 import v062b_stage26b3_lock_hook
 import v061v_bulk_capture
-import v060_validation_hub
-import v059_score_separation
-import v058_field_size
 import v058_promotions
-import v057f_repaired_benchmark
 from v057f_odds_integrity import make_snapshot_quote
-import v057e_strategy_benchmark
-import v057c_corrected_benchmark
-import v057b_coverage_diagnostics
-import v057a_market_benchmark
 import v045_result_lookup
 import v044_bulk_results
 import v043_full_field
@@ -1734,91 +1708,21 @@ except Exception as e:
     st.error(f'Supabase connection failed. No records can be saved until resolved: {e}')
     st.stop()
 
-t1, t2, t3, t4, t5, t6 = st.tabs([
-    '🏇 Race Analysis',
-    '💰 Bet Tracker',
-    '🏁 Race Results',
-    '📊 Performance',
-    '🧪 Model Validation',
-    '🔌 API Test'
-])
-with t1:
-    analysis_tab()
-with t2:
-    bets_tab()
-with t3:
-    results_tab()
-    st.divider()
-    v042_results.render(db_rows, db, secret)
-    st.divider()
-    v0422_manual_results.render(db, db_rows, secret)
-    st.divider()
-    v0423_bulk_results.render(db(), db_rows, secret)
-    st.divider()
-    v044_bulk_results.render(db_rows, db, secret)
-    st.divider()
-    v045_abandoned_bulk.render(db_rows, db)
-with t4:
-    performance_tab()
-with t5:
-    v043_full_field.render(db_rows, secret)
-    st.divider()
-    v061_prospective.render(secret)
-    st.divider()
-    v061b_historical.render(secret, score_runner)
-    st.divider()
-    v061h_readiness.render(secret)
-    st.divider()
-    v061h_strategy.render(secret)
-    st.divider()
-    v061i_analysis.render(secret)
-    st.divider()
-    v061j_integrity.render(secret)
-    st.divider()
-    v061k_integrity.render(secret)
-    st.divider()
-    v061k_stage2.render(secret)
-    st.divider()
-    v061l_confidence.render(secret)
-    st.divider()
-    v061m_capture.render(secret)
-    st.divider()
-    v062a_relative_calibration.render(secret)
-    st.divider()
-    v061n_relative_lab.render(secret)
-    st.divider()
-    v061o_weight_lab.render(secret)
-    st.divider()
-    v061p_race_type_lab.render(secret)
-    st.divider()
-    v061q_stayer_validation.render(secret)
-    st.divider()
-    v061s_feature_audit_ui.render_feature_audit(secret)
-    st.divider()
-    v061t_missing_data_ui.render_data_audit(secret)
-    st.divider()
-    v061r_class_validation.render(secret)
-    st.divider()
-    v060_validation_hub.render(db_rows)
-    st.divider()
-    v059_score_separation.render(db_rows)
-    st.divider()
-    v058_field_size.render(db_rows)
-    st.divider()
-    v057c_corrected_benchmark.render(db_rows)
-    st.divider()
-    v057e_strategy_benchmark.render(db_rows)
-    st.divider()
-    v057f_repaired_benchmark.render(db_rows)
-    st.divider()
-    v057g_each_way_benchmark.render(db_rows)
-    st.divider()
-    v057a_market_benchmark.render(db_rows)
-    st.divider()
-    v057b_coverage_diagnostics.render(db_rows)
-with t6:
-    puntersedge_tab()
-    st.divider()
-    formfav_results_probe.render(db_rows, secret)
+# v063_fast_navigation_v1 — perform exactly one page's work per Streamlit rerun.
+import v063_fast_navigation as _v063_nav
+
+_v063_nav.render_app(
+    race_analysis=analysis_tab,
+    bet_tracker=bets_tab,
+    race_results=lambda: _v063_nav.results_section(
+        results_tab, v042_results, v0422_manual_results, v0423_bulk_results,
+        v044_bulk_results, v045_abandoned_bulk, db_rows, db, secret),
+    performance=performance_tab,
+    model_validation=lambda: _v063_nav.validation_section(
+        db_rows=db_rows, secret=secret, score_runner=score_runner),
+    api_test=lambda: _v063_nav.api_section(
+        puntersedge_tab, formfav_results_probe, db_rows, secret),
+)
+
 st.divider()
 st.caption('Horse Racing Predictor | Model v0.2 | Odds Integration v0.3 | Database-backed tracking')
