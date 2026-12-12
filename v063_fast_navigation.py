@@ -78,6 +78,7 @@ def results_section(results_tab, results42, manual, bulk423, bulk44, abandoned, 
         'Bet settlement','Scratch-aware results (v0.4.2.1)',
         'Manual results (v0.4.2.2)', 'Bulk verification (v0.4.2.3)',
         'Bulk results import (v0.4.4)', 'Bulk abandoned races (v0.4.5)',
+        'Historical results triage (v0.4.6B)',
     )
     chosen=st.selectbox('Choose results workflow',choices,key='v063_results_choice')
     if chosen==choices[0]:return results_tab()
@@ -86,6 +87,7 @@ def results_section(results_tab, results42, manual, bulk423, bulk44, abandoned, 
     if chosen==choices[3]:return bulk423.render(db(),db_rows,secret)
     if chosen==choices[4]:return bulk44.render(db_rows,db,secret)
     if chosen==choices[5]:return abandoned.render(db_rows,db)
+    if chosen==choices[6]:return importlib.import_module("v046b_results_hub").render(db_rows,db,secret)
 
 
 def api_section(puntersedge_tab,formfav_results_probe,db_rows,secret):
