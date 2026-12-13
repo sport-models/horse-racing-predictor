@@ -77,19 +77,38 @@ def render(db_rows, db, secret):
     api_key = secret('FORMFAV_API_KEY')
     if not api_key:
         st.error('FORMFAV_API_KEY is missing.'); return
+    today = datetime.now(ZoneInfo('Australia/Melbourne')).date()
+    cutoff = today - timedelta(days=30)
+    # Bound reads to the only dates this workflow actually offers. The legacy
+    # db_rows() loaded all historic results and predictions before filtering,
+    # which can cause PostgreSQL 57014 statement timeouts on large ledgers.
+    def load_recent(table, columns):
+        rows, offset, page_size = [], 0, 500
+        while True:
+            query = (db().table(table).select(columns)
+                     .gte('race_date', cutoff.isoformat())
+                     .lte('race_date', today.isoformat())
+                     .order('id')
+                     .range(offset, offset + page_size - 1))
+            page = query.execute().data or []
+            rows.extend(page)
+            if len(page) < page_size:
+                return rows
+            offset += page_size
     try:
-        predictions = db_rows('race_predictions', order='predicted_at')
-        existing_rows = db_rows('runner_results', columns='race_date,track,race_number', order=None)
+        predictions = load_recent(
+            'race_predictions',
+            'id,race_date,track,race_number,horse,model_rank,predicted_at,prediction_batch_id')
+        existing_rows = load_recent('runner_results', 'id,race_date,track,race_number')
     except Exception as exc:
-        st.error(f'Could not read race records: {exc}'); return
+        st.error(f'Could not read recent race records: {exc}'); return
     try:
-        abandoned_rows = db_rows('abandoned_races',
-                                 columns='race_date,track,track_key,race_number', order=None)
+        abandoned_rows = load_recent('abandoned_races',
+                                     'id,race_date,track,track_key,race_number')
     except Exception as exc:
         st.error('Abandonment registry is missing or unreadable. Run migrate_v045_abandoned.sql '
                  'in Supabase SQL Editor before using the bulk importer; no writes performed. '+str(exc))
         return
-    today = datetime.now(ZoneInfo('Australia/Melbourne')).date()
     pending, abandoned_keys = _pending_races(
         predictions, existing_rows, abandoned_rows, today)
     st.metric('Saved races not yet imported (within 30 days)', len(pending))
