@@ -333,6 +333,8 @@ def archive_locked_batch(db_client, batch_id, prepared):
     payload = attach_class_shadow(payload)
     from stage2_7_3_prospective.stage273 import attach_stage273
     payload = attach_stage273(payload)  # Frozen at-lock class hypotheses, no score edits
+    from stage2_9_1_challenger_shadow.shadow import build_shadow_nonblocking
+    payload = build_shadow_nonblocking(payload)  # Independent research-only challenger; v0.2 unchanged
     if payload.get('model_version') != FROZEN_MODEL:
         raise ValueError('Incorrect model version')
     saved = db_client.table('race_predictions').select('horse,model_rank,form_score').eq(
