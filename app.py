@@ -1,36 +1,17 @@
+import v045_abandoned
+import v045_abandoned_bulk
 import v061u_analysis_ui
-import v061t_missing_data_ui
-import v061s_feature_audit_ui
-import v061r_class_validation
-import v061q_stayer_validation
-import v061p_race_type_lab
-import v061o_weight_lab
-import v061n_relative_lab
-import v061m_capture
-import v061l_confidence
-import v061i_analysis
-import v061j_integrity
-import v061k_integrity
-import v061k_stage2
-import v061h_readiness
-import v061h_strategy
-import v057g_each_way_benchmark
 # v0.5.8 PROMO & FIELD SIZE INSTALLED
-import v061b_historical
 import v061_prospective
-import v060_validation_hub
-import v059_score_separation
-import v058_field_size
+import v062b_stage26b3_lock_hook
+import v061v_bulk_capture
 import v058_promotions
-import v057f_repaired_benchmark
 from v057f_odds_integrity import make_snapshot_quote
-import v057e_strategy_benchmark
-import v057c_corrected_benchmark
-import v057b_coverage_diagnostics
-import v057a_market_benchmark
 import v045_result_lookup
 import v044_bulk_results
 import v043_full_field
+import v0422_manual_results
+import v0423_bulk_results
 import v042_results
 import formfav_results_probe
 import v04_validation
@@ -107,6 +88,9 @@ def db_rows(table, columns='*', order='created_at', descending=True):
         q = db().table(table).select(columns)
         if order:
             q = q.order(order, desc=descending)
+            # Stable tie-breaker avoids duplicated predictions across page boundaries.
+            if table == 'race_predictions' and order == 'predicted_at':
+                q = q.order('id', desc=descending)
         batch = q.range(offset, offset + 999).execute().data or []
         out.extend(batch)
         if len(batch) < 1000:
@@ -662,6 +646,7 @@ def results_tab():
         result_lookup = v045_result_lookup.result_index(imported_results)
     except Exception as exc:
         st.warning(f'Imported placings unavailable: {exc}. Manual entry remains available.')
+        imported_results = []
         result_lookup = {}
     if pending:
         ready = sum(v045_result_lookup.lookup(b, result_lookup)['state'] == 'ready' for b in pending)
@@ -670,6 +655,16 @@ def results_tab():
         bet = st.selectbox('Select pending bet', pending, format_func=lambda b: f"{b['race_date']} {b['track']} R{b['race_number']} — {b['horse']} ({b['bet_type']}, {money(b['total_stake'])})")
         st.markdown("### Review & Manually Confirm Settlement")
         official = v045_result_lookup.lookup(bet, result_lookup)
+        # Read full official field: a joint-first finish must not receive a
+        # full-win payout from the ordinary settlement calculator.
+        same_race = [r for r in imported_results if
+                     v045_result_lookup.race_key(r) == v045_result_lookup.race_key(bet)]
+        joint_first = [r for r in same_race if r.get('result_status') == 'final'
+                       and r.get('scratched') is False
+                       and str(r.get('finishing_position')) == '1']
+        two_way_first = (len(joint_first) == 2 and
+                         len(same_race) > 0 and
+                         all(r.get('result_status') == 'final' for r in same_race))
         if official['state'] == 'ready':
             label = 'SCRATCHED' if official['scratched'] else f"{official['position']}"
             st.success(f'Imported official result: {label}. Bet remains Pending until you confirm settlement.')
@@ -747,6 +742,11 @@ def results_tab():
             help="Use for deductions, dead heats or other adjustments."
         )
 
+        if two_way_first:
+            st.warning('Official two-way dead heat for FIRST: ' +
+                       ', '.join(str(r.get('horse') or '') for r in joint_first) +
+                       '. Win and each-way returns may be reduced under bookmaker '
+                       'dead-heat rules. Verify the actual bookmaker settlement.')
         if manual_override:
             payout = st.number_input(
                 "Actual Bookmaker Return ($)",
@@ -806,6 +806,17 @@ def results_tab():
                     "reissued by the bookmaker must be recorded separately; do not treat it as cash.")
 
         can_settle = official['state'] not in ('ambiguous', 'invalid')
+        if two_way_first and not scratched and bet_type in ('Win', 'Each Way') and position == 1:
+            if not manual_override:
+                st.error('Dead-heat winner: enable manual payout override and '
+                         'enter the actual bookmaker-settled return before saving.')
+                can_settle = False
+            else:
+                confirmed_dead_heat_payout = st.checkbox(
+                    'I verified this dead-heat payout against the bookmaker statement',
+                    key='v045_dead_heat_payout_verified_' + str(bet['id']))
+                if not confirmed_dead_heat_payout:
+                    can_settle = False
 
         if not scratched and position == 0:
             st.warning("Enter the finishing position.")
@@ -982,6 +993,7 @@ def performance_tab():
             ranks['P/L'] = ranks['Returns'] - ranks['Stake']
             ranks['ROI %'] = ranks.apply(lambda x: 100*x['P/L']/x['Stake'] if x['Stake'] else 0, axis=1)
             st.dataframe(ranks, hide_index=True, use_container_width=True)
+    v061_prospective.render_track_performance(secret, bets=bets, predictions=predictions)
     st.subheader('📥 Backup exports')
     for name, data in [('bets', bets), ('race_predictions', predictions), ('race_results', results), ('bet_audit_log', audits)]:
         st.download_button(f'Download {name}.csv', data=pd.DataFrame(data).to_csv(index=False).encode('utf-8'),
@@ -1016,16 +1028,27 @@ def analysis_tab():
             for m in meetings if isinstance(m, dict)]), hide_index=True)
         with st.expander('Raw API response'):
             st.json(meetings_data)
+    scope = st.radio('Racecourse coverage', ['All Australian thoroughbred meetings', 'Original Victorian tracks'], horizontal=True, key='racecourse_scope')
     filtered = [m for m in meetings if isinstance(m, dict) and meeting_country(m) in ('au','aus','australia')
-                and any(norm_track(meeting_name(m)) == t or norm_track(meeting_name(m)).startswith(t + ' ') for t in TARGET_TRACKS)]
+                and (scope == 'All Australian thoroughbred meetings' or any(norm_track(meeting_name(m)) == t or norm_track(meeting_name(m)).startswith(t + ' ') for t in TARGET_TRACKS))]
     if not filtered:
-        st.warning('No selected Victorian racecourses returned for this date. Check API Meeting Diagnostics for venues returned by FormFav. Your saved bets and results remain accessible in the other tabs.')
+        st.warning('No eligible Australian thoroughbred meetings returned for this date. Check API Meeting Diagnostics for venues returned by FormFav. Your saved bets and results remain accessible in the other tabs.')
         return
     meeting = st.selectbox('Select Racecourse', filtered, format_func=meeting_name)
     races = get_items(meeting, 'races')
     if not races:
         st.warning('No races returned for this meeting.')
         return
+    v061v_bulk_capture.render(
+        meeting, races, selected_date.isoformat(),
+        api_key=api_key, puntersedge_key=secret('PUNTERSEDGE_API_KEY'),
+        db_client=v061_prospective.archive_client(secret),
+        get_value=get_value, meeting_name=meeting_name,
+        score_runner=score_runner, recent_form_score=recent_form_score,
+        win_rate=win_rate, as_number=as_number,
+        odds_find_race=odds_find_race, odds_runner_quotes=odds_runner_quotes,
+        puntersedge_request=puntersedge_request, get_items=get_items,
+        snapshot_race=snapshot_race)
     race = st.selectbox('Select Race', races, format_func=race_label)
     track_slug = get_value(meeting, 'slug', 'trackSlug', default=meeting_name(meeting).lower().replace(' ', '-'))
     race_number = get_value(race, 'raceNumber', 'number')
@@ -1091,6 +1114,44 @@ def analysis_tab():
                 analysis["race_number"]
             )
 
+            # Read-only matching diagnostics; no raw API payload or credentials exposed.
+            with st.expander("🔍 Odds matching diagnostics (development)", expanded=False):
+                events = [e for e in odds_events(odds_payload) if isinstance(e, dict)]
+                target_track = odds_track_name(analysis["track"])
+                target_date = str(analysis["date"])
+                target_number = str(analysis["race_number"])
+                au_horses = [e for e in events if str(e.get("country", "")).upper() == "AU"
+                             and str(e.get("category", "")).lower() == "horse"]
+                venue_matches = [e for e in au_horses if odds_track_name(e.get("venue")) == target_track]
+                number_matches = [e for e in venue_matches if str(e.get("race_number")) == target_number]
+                exact_matches = [e for e in number_matches if odds_race_date(e) == target_date]
+                st.write({
+                    "requested": {"track": analysis["track"], "date": target_date, "race": target_number},
+                    "total_events": len(events),
+                    "au_thoroughbred_events": len(au_horses),
+                    "venue_matches": len(venue_matches),
+                    "venue_and_number_matches": len(number_matches),
+                    "exact_race_matches": len(exact_matches),
+                    "candidate_races": [
+                        {"venue": e.get("venue"), "race_number": e.get("race_number"),
+                         "start_time_utc": e.get("start_time"),
+                         "melbourne_date": odds_race_date(e),
+                         "runners": len(e.get("runners") or [])}
+                        for e in venue_matches[:20]
+                    ],
+                })
+                if len(exact_matches) == 1:
+                    event_runners = [r for r in (exact_matches[0].get("runners") or []) if isinstance(r, dict)]
+                    model_names = [str(h) for h in df["Horse"]]
+                    matched_runners = [r for r in event_runners
+                                       if odds_horse_name(r.get("name")) in {odds_horse_name(h) for h in model_names}]
+                    st.write({
+                        "api_runners": len(event_runners),
+                        "model_runners": len(model_names),
+                        "matched_runner_names": len(matched_runners),
+                        "bookmaker_records_for_matched_runners": sum(len(r.get("bookmakers") or []) for r in matched_runners),
+                        "api_runner_names": [r.get("name") for r in event_runners],
+                    })
             if matched_event is None:
                 st.warning(
                     "No unique matching Australian thoroughbred "
@@ -1222,6 +1283,13 @@ def analysis_tab():
                                  'Check the migration and service-role credentials. '
                                  'Do not backfill this as a verified pre-race snapshot.')
                     else:
+                        # Capture-only research sidecar. NEVER modifies the validated v0.2 lock.
+                        shadow_status, shadow_detail = v062b_stage26b3_lock_hook.attempt(
+                            v061_prospective.archive_client(secret), receipt)
+                        if shadow_status == 'FAILED':
+                            st.error('Stage 2.6B3 capture FAILED (original lock remains archived): ' + shadow_detail)
+                        else:
+                            st.info('Stage 2.6B3 capture: ' + shadow_status)
                         analysis['df'] = prepared['rankings_df']
                         analysis['race_data'] = prepared['payload']['form_response_raw']
                         st.success(f'✅ {len(prepared["rankings_df"])} freshly ranked runners saved '
@@ -1518,7 +1586,7 @@ def puntersedge_tab():
                             "country": "AU",
                             "categories": "horse",
                             "include_unresolved": "true",
-                            "date": "2026-11-05"
+                            "date": date.today().isoformat()
                         }
                     )
 
@@ -1569,8 +1637,7 @@ def puntersedge_tab():
                             "country": "AU",
                             "categories": "horse",
                             "include_unresolved": "true",
-                            "venue": "Flemington",
-                            "num_races": 20
+                            "num_races": 100
                         }
                     )
 
@@ -1641,83 +1708,21 @@ except Exception as e:
     st.error(f'Supabase connection failed. No records can be saved until resolved: {e}')
     st.stop()
 
-t1, t2, t3, t4, t5, t6 = st.tabs([
-    '🏇 Race Analysis',
-    '💰 Bet Tracker',
-    '🏁 Race Results',
-    '📊 Performance',
-    '🧪 Model Validation',
-    '🔌 API Test'
-])
-with t1:
-    analysis_tab()
-with t2:
-    bets_tab()
-with t3:
-    results_tab()
-    st.divider()
-    v042_results.render(db_rows, db, secret)
-    st.divider()
-    v044_bulk_results.render(db_rows, db, secret)
-with t4:
-    performance_tab()
-with t5:
-    v043_full_field.render(db_rows, secret)
-    st.divider()
-    v061_prospective.render(secret)
-    st.divider()
-    v061b_historical.render(secret, score_runner)
-    st.divider()
-    v061h_readiness.render(secret)
-    st.divider()
-    v061h_strategy.render(secret)
-    st.divider()
-    v061i_analysis.render(secret)
-    st.divider()
-    v061j_integrity.render(secret)
-    st.divider()
-    v061k_integrity.render(secret)
-    st.divider()
-    v061k_stage2.render(secret)
-    st.divider()
-    v061l_confidence.render(secret)
-    st.divider()
-    v061m_capture.render(secret)
-    st.divider()
-    v061n_relative_lab.render(secret)
-    st.divider()
-    v061o_weight_lab.render(secret)
-    st.divider()
-    v061p_race_type_lab.render(secret)
-    st.divider()
-    v061q_stayer_validation.render(secret)
-    st.divider()
-    v061s_feature_audit_ui.render_feature_audit(secret)
-    st.divider()
-    v061t_missing_data_ui.render_data_audit(secret)
-    st.divider()
-    v061r_class_validation.render(secret)
-    st.divider()
-    v060_validation_hub.render(db_rows)
-    st.divider()
-    v059_score_separation.render(db_rows)
-    st.divider()
-    v058_field_size.render(db_rows)
-    st.divider()
-    v057c_corrected_benchmark.render(db_rows)
-    st.divider()
-    v057e_strategy_benchmark.render(db_rows)
-    st.divider()
-    v057f_repaired_benchmark.render(db_rows)
-    st.divider()
-    v057g_each_way_benchmark.render(db_rows)
-    st.divider()
-    v057a_market_benchmark.render(db_rows)
-    st.divider()
-    v057b_coverage_diagnostics.render(db_rows)
-with t6:
-    puntersedge_tab()
-    st.divider()
-    formfav_results_probe.render(db_rows, secret)
+# v063_fast_navigation_v1 — perform exactly one page's work per Streamlit rerun.
+import v063_fast_navigation as _v063_nav
+
+_v063_nav.render_app(
+    race_analysis=analysis_tab,
+    bet_tracker=bets_tab,
+    race_results=lambda: _v063_nav.results_section(
+        results_tab, v042_results, v0422_manual_results, v0423_bulk_results,
+        v044_bulk_results, v045_abandoned_bulk, db_rows, db, secret),
+    performance=performance_tab,
+    model_validation=lambda: _v063_nav.validation_section(
+        db_rows=db_rows, secret=secret, score_runner=score_runner),
+    api_test=lambda: _v063_nav.api_section(
+        puntersedge_tab, formfav_results_probe, db_rows, secret),
+)
+
 st.divider()
 st.caption('Horse Racing Predictor | Model v0.2 | Odds Integration v0.3 | Database-backed tracking')
