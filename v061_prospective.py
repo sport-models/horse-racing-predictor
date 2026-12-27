@@ -337,6 +337,20 @@ def archive_locked_batch(db_client, batch_id, prepared):
     payload = build_shadow_nonblocking(payload)  # Independent research-only challenger; v0.2 unchanged
     from stage2_9_3_hybrid.shadow import attach_hybrid_nonblocking
     payload = attach_hybrid_nonblocking(payload)
+    # P2.7: additive nonblocking pre-race opposition research receipt.
+    from stage295_p27.shadow import attach_challenger_v2_nonblocking
+    payload = attach_challenger_v2_nonblocking(payload, db_client)
+    # If expensive research completed after the scheduled start, never archive it as pre-race.
+    from stage295_p224.engine import iso as p27_iso
+    from datetime import datetime as p27_datetime, timezone as p27_timezone
+    if p27_datetime.now(p27_timezone.utc) >= p27_iso(payload["scheduled_start_utc"]):
+        raise ValueError("Prospective archive cut off: scheduled start elapsed during shadow calculation")
+    # P3.7: no additional provider/DB calls, odds-free suitability research.
+    from stage295_p37.shadow import attach_suitability_nonblocking
+    payload = attach_suitability_nonblocking(payload)
+    # Preserve scheduled-start guard after P3 as well as after P2.7.
+    if p27_datetime.now(p27_timezone.utc) >= p27_iso(payload["scheduled_start_utc"]):
+        raise ValueError("Prospective archive cut off: scheduled start elapsed during suitability research")
     if payload.get('model_version') != FROZEN_MODEL:
         raise ValueError('Incorrect model version')
     saved = db_client.table('race_predictions').select('horse,model_rank,form_score').eq(
