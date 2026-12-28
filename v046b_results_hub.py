@@ -193,8 +193,6 @@ def review_panel(db_rows,db_factory,secret):
     filtered=[r for r in inventory if status_filter is None or r['status']==status_filter]
     if filtered:st.dataframe(pd.DataFrame(filtered),hide_index=True,use_container_width=True)
     st.download_button('Download triage CSV',pd.DataFrame(inventory).to_csv(index=False).encode(),file_name='v046b_race_triage.csv',mime='text/csv',key='v046b_dl')
-    from v046b_margin_backfill.ui import render as margin_audit_render
-    margin_audit_render(db,start,end)
     if not pending:return
     st.divider();st.subheader('🧾 Process missing races — verified bulk workflow')
     st.caption('Select up to 12 missing races. FormFav supplies draft places; for any unknown non-finisher use the dropdown LR/F/DNF/PU only after checking an independent result.')
