@@ -161,9 +161,13 @@ def review_panel(db_rows,db_factory,secret):
     st.subheader('🔎 Historical results — consolidated triage (v0.4.6B + LSCR)')
     st.caption('Reuses v0.4.2.2 status validation and v0.4.2.3 verified full-field save. No Racing.com scraping. Existing imports are never overwritten.')
     today=date.today(); start_default=today-timedelta(days=45)
-    c1,c2=st.columns(2)
-    start=c1.date_input('From',start_default,key='v046b_start')
-    end=c2.date_input('To',today-timedelta(days=1),key='v046b_end')
+    mode=st.radio('Results date selection',('Calendar date','Date range'),horizontal=True,key='v046b_date_mode')
+    if mode=='Calendar date':
+        start=end=st.date_input('Select calendar date',today-timedelta(days=1),key='v046b_calendar_date')
+    else:
+        c1,c2=st.columns(2)
+        start=c1.date_input('From',start_default,key='v046b_start')
+        end=c2.date_input('To',today-timedelta(days=1),key='v046b_end')
     if start>end:st.error('Start must be no later than end.');return
     db=db_factory()
     key=(str(start),str(end))
@@ -189,6 +193,8 @@ def review_panel(db_rows,db_factory,secret):
     filtered=[r for r in inventory if status_filter is None or r['status']==status_filter]
     if filtered:st.dataframe(pd.DataFrame(filtered),hide_index=True,use_container_width=True)
     st.download_button('Download triage CSV',pd.DataFrame(inventory).to_csv(index=False).encode(),file_name='v046b_race_triage.csv',mime='text/csv',key='v046b_dl')
+    from v046b_margin_backfill.ui import render as margin_audit_render
+    margin_audit_render(db,start,end)
     if not pending:return
     st.divider();st.subheader('🧾 Process missing races — verified bulk workflow')
     st.caption('Select up to 12 missing races. FormFav supplies draft places; for any unknown non-finisher use the dropdown LR/F/DNF/PU only after checking an independent result.')
@@ -208,7 +214,7 @@ def review_panel(db_rows,db_factory,secret):
     previews=st.session_state.get('v046b_previews') or {}
     if not previews:return
     st.info('Provider data does not independently certify LR/F/DNF/PU. Open the race result link to check ambiguous runners. Approvals are explicit for every race.')
-    reviewer=st.text_input('Reviewer identifier (required)',key='v046b_reviewer')
+    reviewer=st.selectbox('Reviewer identifier (required)',('Admin',),key='v046b_reviewer')
     src=st.selectbox('Verification source',('Official racing authority','Other verified source','Sportsbet','Other bookmaker'),key='v046b_src')
     candidates=[]
     for race,preview in list(previews.items()):
@@ -226,7 +232,19 @@ def review_panel(db_rows,db_factory,secret):
                   'Margin (lengths)':st.column_config.NumberColumn('Margin',min_value=0.0,max_value=500.,format='%.3f')})
             st.caption('FINISHED needs a position. LR/F/DNF/PU/SCRATCHED/LSCR require blank position and blank margin. Do not guess from FormFav blank places.')
             url=st.text_input('Evidence URL (optional)',value="",key='v046b_url_'+suffix)
-            note=st.text_input('Specific evidence note',key='v046b_note_'+suffix)
+            note_choice=st.selectbox(
+                'Specific evidence note',
+                ('Verified by admin', 'Other (custom note)'),
+                key='v046b_note_'+suffix
+            )
+            note=(
+                st.text_input(
+                    'Enter custom evidence note',
+                    key='v046b_custom_note_'+suffix
+                )
+                if note_choice == 'Other (custom note)'
+                else note_choice
+            )
             final=st.checkbox('I independently verified the FINAL result',key='v046b_final_'+suffix)
             complete=st.checkbox('I verified the FULL field including all scratches and exception codes',key='v046b_complete_'+suffix)
             dead=st.checkbox('Two-way dead heat for first independently confirmed (if applicable)',key='v046b_dead_'+suffix)
