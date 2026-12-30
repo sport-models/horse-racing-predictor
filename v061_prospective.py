@@ -323,6 +323,45 @@ def ensure_new_race(db_client, race_date, track, race_number):
     return True
 
 
+def _p5_b3_semantically_identical(a, b):
+    # Compare typed JSON; equal numeric representations are allowed.
+    from decimal import Decimal, InvalidOperation
+    if a is None or b is None:
+        return a is None and b is None
+    if isinstance(a, bool) or isinstance(b, bool):
+        return type(a) is bool and type(b) is bool and a == b
+    if type(a) in (int, float) and type(b) in (int, float):
+        try:
+            x, y = Decimal(str(a)), Decimal(str(b))
+            return x.is_finite() and y.is_finite() and x == y
+        except (InvalidOperation, ValueError):
+            return False
+    if isinstance(a, str) or isinstance(b, str):
+        return type(a) is str and type(b) is str and a == b
+    if isinstance(a, list) or isinstance(b, list):
+        return (type(a) is list and type(b) is list and len(a) == len(b)
+                and all(_p5_b3_semantically_identical(x, y) for x, y in zip(a, b)))
+    if isinstance(a, dict) or isinstance(b, dict):
+        return (type(a) is dict and type(b) is dict and a.keys() == b.keys()
+                and all(_p5_b3_semantically_identical(a[k], b[k]) for k in a))
+    return False
+
+
+def _p5_b3_verified_insert_receipt(saved, record, original_payload):
+    # Original digest must match pre-transport payload; DB values must agree.
+    if not isinstance(saved, dict) or not isinstance(saved.get('payload'), dict):
+        raise RuntimeError('Prospective INSERT did not return persisted payload')
+    for field in ('batch_id', 'payload_sha256', 'model_version'):
+        if str(saved.get(field)) != str(record[field]):
+            raise RuntimeError('Prospective INSERT returned mismatched ' + field)
+    if digest(original_payload) != record['payload_sha256']:
+        raise RuntimeError('Original pre-transport archive SHA mismatch')
+    if not _p5_b3_semantically_identical(saved['payload'], original_payload):
+        raise RuntimeError('Prospective database payload differs from source values')
+    # Only the in-process caller gets the original object. No database rewrite.
+    return {**saved, 'payload': original_payload}
+
+
 def archive_locked_batch(db_client, batch_id, prepared):
     """Single immutable Postgres INSERT for evidence; checks existing saved batch."""
     uuid.UUID(str(batch_id))
@@ -348,9 +387,18 @@ def archive_locked_batch(db_client, batch_id, prepared):
     # P3.7: no additional provider/DB calls, odds-free suitability research.
     from stage295_p37.shadow import attach_suitability_nonblocking
     payload = attach_suitability_nonblocking(payload)
+    # P6.11: same-INSERT, pre-schedule, non-promoted consolidated shadow.
+    from stage295_p611.shadow import attach_nonblocking as attach_p611_shadow
+    payload = attach_p611_shadow(payload)
     # Preserve scheduled-start guard after P3 as well as after P2.7.
     if p27_datetime.now(p27_timezone.utc) >= p27_iso(payload["scheduled_start_utc"]):
         raise ValueError("Prospective archive cut off: scheduled start elapsed during suitability research")
+    # P4.10 trainer/jockey: read-only, nonblocking, research-only evidence receipt.
+    from stage295_p410.shadow import attach_trainer_jockey_nonblocking
+    payload = attach_trainer_jockey_nonblocking(payload, db_client)
+    # Archive only genuinely pre-scheduled-start evidence.
+    if p27_datetime.now(p27_timezone.utc) >= p27_iso(payload["scheduled_start_utc"]):
+        raise ValueError("Prospective archive cut off: scheduled start elapsed during P4.10 research")
     if payload.get('model_version') != FROZEN_MODEL:
         raise ValueError('Incorrect model version')
     saved = db_client.table('race_predictions').select('horse,model_rank,form_score').eq(
@@ -373,7 +421,12 @@ def archive_locked_batch(db_client, batch_id, prepared):
     response = db_client.table(TABLE).insert(record).execute()
     if not response.data or str(response.data[0].get('batch_id')) != str(batch_id):
         raise RuntimeError('Prospective evidence archive INSERT not confirmed')
-    return response.data[0]
+    # Preserve the EXACT original Python JSON representation for the immediate
+    # at-lock B3 hook. PostgreSQL JSONB may normalise numeric lexical forms on
+    # INSERT/RETURNING, which changes the Python canonical SHA without changing
+    # underlying values. A durable archive row is NEVER changed or backfilled.
+    # This handoff is restricted to the same synchronous successful insert.
+    return _p5_b3_verified_insert_receipt(response.data[0], record, payload)
 
 
 def _canonical_market_quotes(payload, starters, cutoff):
