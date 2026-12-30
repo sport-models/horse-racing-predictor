@@ -351,6 +351,9 @@ def archive_locked_batch(db_client, batch_id, prepared):
     # P6.11: same-INSERT, pre-schedule, non-promoted consolidated shadow.
     from stage295_p611.shadow import attach_nonblocking as attach_p611_shadow
     payload = attach_p611_shadow(payload)
+    # P6.12: research-only trial evidence full-field candidate, no bet changes.
+    from stage295_p612.shadow import attach_nonblocking as attach_p612_shadow
+    payload = attach_p612_shadow(payload)
     # Preserve scheduled-start guard after P3 as well as after P2.7.
     if p27_datetime.now(p27_timezone.utc) >= p27_iso(payload["scheduled_start_utc"]):
         raise ValueError("Prospective archive cut off: scheduled start elapsed during suitability research")
