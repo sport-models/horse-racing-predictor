@@ -357,6 +357,9 @@ def archive_locked_batch(db_client, batch_id, prepared):
     # P6.12B: additive, non-promoted partial-field research receipt.
     from stage295_p612b.partial import attach_nonblocking as attach_p612b_partial
     payload = attach_p612b_partial(payload, db_client)
+    # P6.14: nonblocking measured-sectional evidence audit and speed-map research.
+    from stage295_p614.shadow import attach_nonblocking as attach_p614_shadow
+    payload = attach_p614_shadow(payload)
     # Preserve scheduled-start guard after P3 as well as after P2.7.
     if p27_datetime.now(p27_timezone.utc) >= p27_iso(payload["scheduled_start_utc"]):
         raise ValueError("Prospective archive cut off: scheduled start elapsed during suitability research")
