@@ -17,7 +17,9 @@ def audit_rows(rows):
                        'reason':x.get('reason'),'field_size':x.get('field_size'),
                        'top1':x.get('top1'),'missing_runners':x.get('missing_runners',[]),
                        'unresolved_missing_runners':x.get('unresolved_missing_runners',[]),
-                       'trial_assisted_runners':x.get('trial_assisted_runners',[])})
+                       'trial_assisted_runners':x.get('trial_assisted_runners',[]),
+                       'badge_assisted_runners':x.get('badge_assisted_runners',[]),
+                       'badge_evidence_by_horse':x.get('badge_evidence_by_horse',{})})
     return {'version':'P6.12','mode':'READ_ONLY_ARCHIVE_AUDIT','snapshots':len(rows),
             'statuses':dict(statuses),'races':detail}
 

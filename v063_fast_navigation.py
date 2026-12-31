@@ -61,11 +61,14 @@ def _call_report(record, db_rows, secret, score_runner):
 def validation_section(*,db_rows,secret,score_runner):
     st.header('🧪 Model Validation')
     st.caption('Research reports are now loaded only when selected. Original validations and historical data remain available.')
-    names=['Overview (fast)']+[r[0] for r in REPORTS]
+    names=['Overview (fast)','Partial-field research (P6.12B)']+[r[0] for r in REPORTS]
     selected=st.selectbox('Choose research report', names, key='v063_report_choice')
     if selected==names[0]:
         st.info('Select a specific report to load its data. No historical tables are loaded for this overview.')
         return
+    if selected=='Partial-field research (P6.12B)':
+        from stage295_p612b.ui import render as render_p612b
+        return render_p612b(secret)
     record=next(r for r in REPORTS if r[0]==selected)
     _call_report(record,db_rows,secret,score_runner)
 

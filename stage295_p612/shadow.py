@@ -12,8 +12,9 @@ import math
 import re
 
 FIELD = 'stage295_p612'
-VERSION = 'P6.12-trial-assisted-research-v1'
+VERSION = 'P6.12A-trial-badge-bridge-v1'
 TRIAL_FIELDS = ('trials', 'trialResults', 'officialTrials')
+TRIAL_BADGE_MAX_DAYS = 90
 
 
 def identity(value):
@@ -93,6 +94,42 @@ def _trial_quality(runner, evidence, cutoff):
                 rejected.append('NO_QUANTIFIED_TRIAL_RESULT');continue
             accepted.append((field_size-pos)/(field_size-1))
     return accepted,rejected
+
+
+def _trial_badge(runner):
+    """At-lock FormFav trial_form badge: weak, unquantified provider evidence.
+
+    A badge is not an official, timestamp-certified trial result. It must never
+    be reported as a measured placing, time, margin or opposition strength.
+    Ignore all market-related decorators completely.
+    """
+    import re
+    items = runner.get('decorators')
+    if not isinstance(items, list):
+        return None
+    qualified = []
+    for badge in items:
+        if not isinstance(badge, dict) or badge.get('type') != 'trial_form':
+            continue
+        if badge.get('category') != 'fitness' or badge.get('sentiment') != '+':
+            continue
+        description = str(badge.get('detail') or '').strip()
+        match = re.fullmatch(r'(Placed in trial|Won trial) (\d{1,3})d ago', description, re.I)
+        if not match:
+            continue
+        days = int(match.group(2))
+        if days > TRIAL_BADGE_MAX_DAYS:
+            continue
+        qualified.append({'badge_type':'trial_form',
+                          'provider_description':description,
+                          'provider_relative_days':days,
+                          'provider_claim':'WIN' if match.group(1).lower().startswith('won') else 'PLACED',
+                          'qualifying_record_type':'AT_LOCK_PROVIDER_BADGE_NOT_OFFICIAL_TRIAL_RESULT',
+                          'time_and_trial_result_independently_verified':False,
+                          'record_sha256':stage273_sha(badge)})
+    if not qualified:
+        return None
+    return sorted(qualified,key=lambda x:x['provider_relative_days'])[0]
 
 
 def calculate(payload, *, clock=None):
@@ -177,7 +214,7 @@ def calculate(payload, *, clock=None):
             scored[k]={'horse_key':k,'candidate_score':(n-entries[k]['challenger_rank'])/(n-1),
                        'source':'FROZEN_CHALLENGER_RANK','trial_n':0,
                        'confidence':'EXISTING_CHALLENGER_UNCALIBRATED'}
-    unresolved=[];used=[]; rejected={}
+    unresolved=[];used=[]; rejected={};badge_used=[];badge_evidence={}
     for k in missing:
         if k not in ev or k not in forms or stage273_sha(forms[k])!=ev[k].get('runner_evidence_sha256'):
             unresolved.append({'horse_key':k,'reason':'MISSING_OR_UNVERIFIED_ORIGINAL_RUNNER'});continue
@@ -186,7 +223,19 @@ def calculate(payload, *, clock=None):
         quality,issues=_trial_quality(forms[k],ev[k],form_at)
         rejected[k]=issues
         if not quality:
-            unresolved.append({'horse_key':k,'reason':'NO_QUANTIFIED_PRELOCK_TRIAL'});continue
+            badge=_trial_badge(forms[k])
+            if badge is None:
+                unresolved.append({'horse_key':k,'reason':'NO_QUANTIFIED_TRIAL_OR_RECOGNISED_AT_LOCK_BADGE'});continue
+            # Only a *small, uncalibrated, research-only* proxy. Badge claims
+            # must never be mislabelled as official trial results or certified
+            # ability against quantified opposition. No bookmaker information.
+            proxy = 0.525 if badge['provider_claim']=='PLACED' else 0.55
+            scored[k]={'horse_key':k,'candidate_score':proxy,
+                       'source':'PROVIDER_AT_LOCK_TRIAL_BADGE_PROXY_UNQUANTIFIED',
+                       'trial_n':0,'trial_badge':badge,
+                       'confidence':'VERY_LOW_PROVIDER_BADGE_ONLY_UNCALIBRATED'}
+            used.append(k);badge_used.append(k);badge_evidence[k]=badge
+            continue
         # Conservative, preregistered heuristic. It is NOT a calibrated ability
         # estimate, nor a substitute for a verified trial-opponent-strength model.
         average=sum(quality)/len(quality)
@@ -196,9 +245,12 @@ def calculate(payload, *, clock=None):
                    'confidence':'LOW_UNCALIBRATED_TRIAL_ONLY'}
         used.append(k)
     metadata={'field_size':n,'missing_runners':missing,
-              'trial_assisted_runners':used,'unresolved_missing_runners':unresolved,
+              'trial_assisted_runners':used,'badge_assisted_runners':badge_used,
+              'badge_evidence_by_horse':badge_evidence,'unresolved_missing_runners':unresolved,
               'rejected_trial_reason_by_horse':rejected,
-              'ranking_policy':'FROZEN_CHALLENGER_PERCENTILES_PLUS_SHRUNK_UNCALIBRATED_TRIAL_PROXY',
+              'ranking_policy':'FROZEN_CHALLENGER_PLUS_UNCALIBRATED_TRIAL_OR_BADGE_PROXY',
+              'badge_supports_official_trial_scoring':False,
+              'badge_provider_publication_time_independently_verified':False,
               'trial_evidence_independently_certified':False,
               'source_digest_sha256':sha({'form_response_sha256':payload.get('form_response_sha256'),
                                            'stage273':stage273,'stage291':base})}
@@ -214,8 +266,9 @@ def calculate(payload, *, clock=None):
         rows.append({'horse_key':k,'rank':idx,**scored[k]})
     if datetime.now(timezone.utc)>=scheduled and clock is None:
         raise ValueError('P612_FINISHED_AFTER_SCHEDULE')
-    return receipt('RESEARCH_TRIAL_ASSISTED_FULL_FIELD','EXPLORATORY_NOT_FOR_BETTING',now,scheduled,
-                   rows,top1=ranked[0],top3=ranked[:3],**metadata)
+    return receipt('RESEARCH_BADGE_ASSISTED_FULL_FIELD' if badge_used else 'RESEARCH_TRIAL_ASSISTED_FULL_FIELD',
+                   'UNCALIBRATED_BADGE_PROXY_NOT_FOR_BETTING' if badge_used else 'EXPLORATORY_NOT_FOR_BETTING',
+                   now,scheduled,rows,top1=ranked[0],top3=ranked[:3],**metadata)
 
 
 def attach_nonblocking(payload, *, clock=None):
