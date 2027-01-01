@@ -363,6 +363,9 @@ def archive_locked_batch(db_client, batch_id, prepared):
     # P6.15: research-only measured historical sectionals, from frozen FormFav response.
     from stage295_p615.sectionals import attach_nonblocking as attach_p615_shadow
     payload = attach_p615_shadow(payload)
+    # P6.16 source-access readiness: inspect already frozen FormFav response only.
+    from stage295_p616.readiness import attach_nonblocking as attach_p616
+    payload = attach_p616(payload)
     # Preserve scheduled-start guard after P3 as well as after P2.7.
     if p27_datetime.now(p27_timezone.utc) >= p27_iso(payload["scheduled_start_utc"]):
         raise ValueError("Prospective archive cut off: scheduled start elapsed during suitability research")
